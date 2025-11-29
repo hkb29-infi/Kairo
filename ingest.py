@@ -6,9 +6,11 @@
 # into a Chroma collection for retrieval-augmented generation (RAG).
 # ============================================================
 
+import argparse
 import hashlib
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -26,12 +28,21 @@ collection_name = "my-rag-collection"
 StorageMode = Literal["local", "cloud"]
 DEFAULT_CHUNK_SIZE = 1000
 DEFAULT_CHUNK_OVERLAP = 150
+READ_PAGE_SIZE = 300  # Chroma Cloud's limit per request
 # Preferred chunk boundaries, strongest first.
 BOUNDARY_PATTERNS = (
     re.compile(r"\n\s*\n"),
     re.compile(r"[.!?][\"')\]]*\s+"),
     re.compile(r"\s+"),
 )
+
+
+@dataclass(frozen=True)
+class IngestReport:
+    documents: int
+    chunks: int
+    added: int
+    deleted: int
 
 
 def get_storage_mode(mode: StorageMode | None = None) -> StorageMode:
@@ -129,13 +140,32 @@ def _chunk_text(
     return chunks
 
 
-def ingest_documents(
+def _stored_chunk_sources(collection: Chroma) -> dict[str, str]:
+    """Return {chunk id: source file} for everything already indexed."""
+    stored: dict[str, str] = {}
+    while True:
+        page = collection.get(
+            include=["metadatas"], limit=READ_PAGE_SIZE, offset=len(stored)
+        )
+        if not page["ids"]:
+            return stored
+        for chunk_id, metadata in zip(page["ids"], page["metadatas"]):
+            stored[chunk_id] = str((metadata or {}).get("source", ""))
+
+
+def sync_documents(
     data_directory: str | Path = "./data",
     batch_size: int = 100,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
-) -> int:
-    """Chunk local TXT files and upsert them into the configured Chroma store."""
+    prune: bool = False,
+) -> IngestReport:
+    """Make the Chroma collection match the local TXT files.
+
+    Only new or changed chunks are embedded. Outdated chunks of files that
+    were read are deleted. Chunks of files that no longer exist are kept
+    unless prune is set, so that separate directories can share a collection.
+    """
     root = Path(data_directory).resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"Document directory does not exist: {root}")
@@ -147,41 +177,88 @@ def ingest_documents(
         raise ValueError("chunk_overlap must be between 0 and chunk_size - 1.")
 
     collection = setup_vector_store()
+    stored = _stored_chunk_sources(collection)
     batch: list[Document] = []
     ids: list[str] = []
-    ingested_count = 0
+    current_ids: set[str] = set()
+    seen_sources: set[str] = set()
+    document_count = 0
+    added = 0
     for source_path in sorted(root.rglob("*.txt")):
         relative_source = source_path.relative_to(root).as_posix()
-        text = source_path.read_text(encoding="utf-8")
-        for chunk_index, chunk in enumerate(
-            _chunk_text(
-                text,
-                chunk_size=chunk_size,
-                chunk_overlap=chunk_overlap,
-            )
-        ):
+        seen_sources.add(relative_source)
+        chunks = _chunk_text(
+            source_path.read_text(encoding="utf-8"),
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
+        document_count += bool(chunks)
+        for chunk_index, chunk in enumerate(chunks):
             document = Document(
                 page_content=chunk,
                 metadata={"source": relative_source, "chunk_index": chunk_index},
             )
+            chunk_id = _document_id(document, chunk_index)
+            current_ids.add(chunk_id)
+            if chunk_id in stored:
+                continue
             batch.append(document)
-            ids.append(_document_id(document, chunk_index))
+            ids.append(chunk_id)
             if len(batch) >= batch_size:
                 collection.add_documents(batch, ids=ids)
-                ingested_count += len(batch)
+                added += len(batch)
                 batch, ids = [], []
 
     if batch:
         collection.add_documents(batch, ids=ids)
-        ingested_count += len(batch)
-    if ingested_count == 0:
+        added += len(batch)
+    if not current_ids:
         raise FileNotFoundError(f"No non-empty .txt documents found in {root}")
-    return ingested_count
+
+    # Delete last, so an interrupted run never loses indexed content.
+    outdated = [
+        chunk_id
+        for chunk_id, source in stored.items()
+        if chunk_id not in current_ids and (prune or source in seen_sources)
+    ]
+    for start in range(0, len(outdated), batch_size):
+        collection.delete(ids=outdated[start:start + batch_size])
+    return IngestReport(
+        documents=document_count,
+        chunks=len(current_ids),
+        added=added,
+        deleted=len(outdated),
+    )
+
+
+def ingest_documents(
+    data_directory: str | Path = "./data",
+    batch_size: int = 100,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    chunk_overlap: int = DEFAULT_CHUNK_OVERLAP,
+) -> int:
+    """Index local TXT files and return how many chunks they contain."""
+    return sync_documents(
+        data_directory, batch_size, chunk_size, chunk_overlap
+    ).chunks
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Index .txt files into Chroma.")
+    parser.add_argument("--data", default="./data", help="Document directory.")
+    parser.add_argument(
+        "--prune",
+        action="store_true",
+        help="Also delete chunks of files that are not in the directory.",
+    )
+    args = parser.parse_args()
+    report = sync_documents(args.data, prune=args.prune)
+    print(
+        f"Indexed {report.documents} documents as {report.chunks} chunks "
+        f"({report.added} added, {report.chunks - report.added} unchanged, "
+        f"{report.deleted} deleted) in {get_storage_mode()} mode."
+    )
 
 
 if __name__ == "__main__":
-    count = ingest_documents()
-    print(
-        f"Upserted {count} document chunks into '{collection_name}' "
-        f"({get_storage_mode()} mode)."
-    )
+    main()

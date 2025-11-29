@@ -13,6 +13,9 @@ class FakeCollection:
     def add_documents(self, documents: list[Document], *, ids: list[str]) -> None:
         self.batches.append((documents, ids))
 
+    def get(self, *, include: list[str], limit: int, offset: int) -> dict:
+        return {"ids": [], "metadatas": []}
+
 
 def test_ingestion_streams_batches_with_stable_ids(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -101,3 +104,27 @@ def test_default_chunks_respect_size_overlap_and_word_starts() -> None:
             if previous.endswith(current[:size])
         )
         assert 100 <= shared <= 150
+
+
+def test_sync_only_adds_changes_and_removes_outdated_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KAIRO_MODE", "local")
+    monkeypatch.setenv("KAIRO_LOCAL_DB", str(tmp_path / "chroma"))
+    root = tmp_path / "data"
+    root.mkdir()
+    (root / "kept.txt").write_text("This file stays the same.", encoding="utf-8")
+    (root / "edited.txt").write_text("The old policy.", encoding="utf-8")
+
+    first = ingest.sync_documents(root)
+    assert (first.documents, first.chunks, first.added, first.deleted) == (2, 2, 2, 0)
+
+    (root / "edited.txt").write_text("The new policy.", encoding="utf-8")
+    second = ingest.sync_documents(root)
+    assert (second.chunks, second.added, second.deleted) == (2, 1, 1)
+    stored = ingest.setup_vector_store().get()["documents"]
+    assert sorted(stored) == ["The new policy.", "This file stays the same."]
+
+    (root / "edited.txt").unlink()
+    assert ingest.sync_documents(root).deleted == 0
+    assert ingest.sync_documents(root, prune=True).deleted == 1
