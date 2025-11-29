@@ -6,3 +6,5 @@ __pycache__/
 .vscode/
 evaluation/golden*.jsonl
 evaluation/results*.json
+data/squad/
+evaluation/squad_*.jsonl

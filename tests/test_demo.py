@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -5,7 +6,7 @@ from fastapi.testclient import TestClient
 from demo import app
 from ingest import ingest_documents
 
-PROJECT_DATA = Path(__file__).parents[1] / "data"
+SAMPLE = Path(__file__).parents[1] / "data" / "document2.txt"
 
 
 def test_local_browser_demo_runs_real_retrieval_without_cloud(
@@ -18,7 +19,11 @@ def test_local_browser_demo_runs_real_retrieval_without_cloud(
     monkeypatch.delenv("CHROMADB_API_KEY", raising=False)
     monkeypatch.delenv("TENANT_ID", raising=False)
     monkeypatch.delenv("DATABASE_ID", raising=False)
-    ingest_documents(PROJECT_DATA)
+    # Not the whole data directory, which may hold the downloaded corpus.
+    data = tmp_path / "data"
+    data.mkdir()
+    shutil.copy(SAMPLE, data)
+    ingest_documents(data)
 
     with TestClient(app) as client:
         page = client.get("/")
