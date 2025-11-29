@@ -49,3 +49,21 @@ class LocalHashEmbeddings(Embeddings):
         if magnitude:
             vector = [value / magnitude for value in vector]
         return vector
+
+
+class MiniLMEmbeddings(Embeddings):
+    """Semantic all-MiniLM-L6-v2 embeddings that run on the CPU.
+
+    Chroma downloads the ONNX model (about 80 MB) once, on first use.
+    """
+
+    def __init__(self) -> None:
+        from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
+
+        self._model = ONNXMiniLM_L6_V2()
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [vector.tolist() for vector in self._model(texts)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed_documents([text])[0]

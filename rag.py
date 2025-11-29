@@ -8,7 +8,7 @@ from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseLanguageModel
 
-from ingest import get_storage_mode, setup_vector_store
+from ingest import StorageMode, get_storage_mode, setup_vector_store
 
 # the RAG pipeline to make the retrieved answers better match the grounded truth we provide
 RetrievalMode = Literal["similarity", "mmr"]
@@ -84,7 +84,7 @@ class RAGService:
         )
         latency_ms = (perf_counter() - started_at) * 1000
         return RAGResponse(
-            answer=str(response.content),
+            answer=_response_text(response.content),
             contexts=contexts,
             latency_ms=latency_ms,
             retrieval_mode=retrieval_mode,
@@ -118,16 +118,33 @@ def _extractive_answer(question: str, contexts: list[str]) -> str:
     return " ".join(dict.fromkeys(selected))
 
 
+def _create_llm(mode: StorageMode) -> BaseLanguageModel | None:
+    """Gemini when selected; None means quoting sentences from the documents."""
+    default = "gemini" if mode == "cloud" else "extractive"
+    answerer = os.getenv("KAIRO_ANSWERER", default).strip().lower()
+    if answerer == "extractive":
+        return None
+    if answerer != "gemini":
+        raise ValueError("KAIRO_ANSWERER must be either 'extractive' or 'gemini'.")
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    return ChatGoogleGenerativeAI(
+        model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+        temperature=0,
+        api_key=os.environ["GOOGLE_API_KEY"],
+    )
+
+
+def _response_text(content: str | list[str | dict]) -> str:
+    """Newer Gemini models return a list of content blocks, not a string."""
+    if isinstance(content, str):
+        return content
+    return "".join(
+        block if isinstance(block, str) else block.get("text", "")
+        for block in content
+    )
+
+
 def create_rag_service() -> RAGService:
     mode = get_storage_mode()
-    vector_store = setup_vector_store(mode)
-    llm = None
-    if mode == "cloud":
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        llm = ChatGoogleGenerativeAI(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-            temperature=0,
-            api_key=os.environ["GOOGLE_API_KEY"],
-        )
-    return RAGService(llm, vector_store)
+    return RAGService(_create_llm(mode), setup_vector_store(mode))

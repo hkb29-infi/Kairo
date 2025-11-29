@@ -1,10 +1,8 @@
-# ============================================================
-# ChromaDB Cloud Setup & Document Ingestion Module
-# ------------------------------------------------------------
-# This module sets up a connection to ChromaDB Cloud, initializes
-# Google Generative AI embeddings, and ingests local text files
-# into a Chroma collection for retrieval-augmented generation (RAG).
-# ============================================================
+"""Split local text files into chunks and index them in ChromaDB.
+
+KAIRO_MODE selects where vectors live (a local folder, a shared Chroma server,
+or Chroma Cloud) and KAIRO_EMBEDDINGS selects the model that creates them.
+"""
 
 import argparse
 import hashlib
@@ -20,12 +18,13 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from dotenv import load_dotenv
 
-from local_embeddings import LocalHashEmbeddings
+from local_embeddings import LocalHashEmbeddings, MiniLMEmbeddings
 
 load_dotenv()
 
 collection_name = "my-rag-collection"
-StorageMode = Literal["local", "cloud"]
+StorageMode = Literal["local", "server", "cloud"]
+EmbeddingName = Literal["hash", "minilm", "gemini"]
 DEFAULT_CHUNK_SIZE = 1000
 DEFAULT_CHUNK_OVERLAP = 150
 READ_PAGE_SIZE = 300  # Chroma Cloud's limit per request
@@ -47,44 +46,68 @@ class IngestReport:
 
 def get_storage_mode(mode: StorageMode | None = None) -> StorageMode:
     selected_mode = mode or os.getenv("KAIRO_MODE", "local").strip().lower()
-    if selected_mode not in ("local", "cloud"):
-        raise ValueError("KAIRO_MODE must be either 'local' or 'cloud'.")
+    if selected_mode not in ("local", "server", "cloud"):
+        raise ValueError("KAIRO_MODE must be either 'local', 'server' or 'cloud'.")
     return selected_mode
 
 
-def setup_chroma_database() -> tuple[chromadb.ClientAPI, Embeddings]:
-    """Connect to Chroma Cloud using Gemini embeddings."""
+def get_embedding_name(mode: StorageMode) -> EmbeddingName:
+    if mode == "cloud":
+        return "gemini"
+    name = os.getenv("KAIRO_EMBEDDINGS", "hash").strip().lower()
+    if name not in ("hash", "minilm", "gemini"):
+        raise ValueError(
+            "KAIRO_EMBEDDINGS must be either 'hash', 'minilm' or 'gemini'."
+        )
+    return name
+
+
+def create_embeddings(name: EmbeddingName) -> Embeddings:
+    if name == "hash":
+        return LocalHashEmbeddings()
+    if name == "minilm":
+        return MiniLMEmbeddings()
     from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-    embeddings = GoogleGenerativeAIEmbeddings(
+    return GoogleGenerativeAIEmbeddings(
         model="models/gemini-embedding-001",
         google_api_key=os.environ["GOOGLE_API_KEY"],
     )
-    client = chromadb.CloudClient(
-        api_key=os.environ["CHROMADB_API_KEY"],
-        tenant=os.environ["TENANT_ID"],
-        database=os.environ["DATABASE_ID"],
-    )
-    return client, embeddings
+
+
+def get_collection_name(mode: StorageMode, embedding_name: EmbeddingName) -> str:
+    """Keep vectors from different embedding models in separate collections."""
+    if mode == "cloud" or embedding_name == "hash":
+        return collection_name
+    return f"{collection_name}-{embedding_name}"
+
+
+def create_chroma_client(mode: StorageMode) -> chromadb.ClientAPI:
+    if mode == "cloud":
+        return chromadb.CloudClient(
+            api_key=os.environ["CHROMADB_API_KEY"],
+            tenant=os.environ["TENANT_ID"],
+            database=os.environ["DATABASE_ID"],
+        )
+    if mode == "server":
+        return chromadb.HttpClient(
+            host=os.getenv("KAIRO_CHROMA_HOST", "127.0.0.1"),
+            port=int(os.getenv("KAIRO_CHROMA_PORT", "8001")),
+        )
+    persist_directory = Path(
+        os.getenv("KAIRO_LOCAL_DB", ".kairo/chroma")
+    ).expanduser()
+    persist_directory.mkdir(parents=True, exist_ok=True)
+    return chromadb.PersistentClient(path=str(persist_directory.resolve()))
 
 
 def setup_vector_store(mode: StorageMode | None = None) -> Chroma:
     selected_mode = get_storage_mode(mode)
-    if selected_mode == "local":
-        persist_directory = Path(
-            os.getenv("KAIRO_LOCAL_DB", ".kairo/chroma")
-        ).expanduser()
-        persist_directory.mkdir(parents=True, exist_ok=True)
-        client: chromadb.ClientAPI = chromadb.PersistentClient(
-            path=str(persist_directory.resolve())
-        )
-        embeddings = LocalHashEmbeddings()
-    else:
-        client, embeddings = setup_chroma_database()
+    embedding_name = get_embedding_name(selected_mode)
     return Chroma(
-        collection_name=collection_name,
-        embedding_function=embeddings,
-        client=client,
+        collection_name=get_collection_name(selected_mode, embedding_name),
+        embedding_function=create_embeddings(embedding_name),
+        client=create_chroma_client(selected_mode),
     )
 
 

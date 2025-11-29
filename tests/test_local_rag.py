@@ -2,9 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from ingest import get_storage_mode, ingest_documents
+from ingest import (
+    get_collection_name,
+    get_embedding_name,
+    get_storage_mode,
+    ingest_documents,
+)
 from local_embeddings import LocalHashEmbeddings
-from rag import create_rag_service
+from rag import _response_text, create_rag_service
 
 
 def test_local_embeddings_are_deterministic_and_normalized() -> None:
@@ -54,3 +59,19 @@ def test_invalid_storage_mode_is_reported(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("KAIRO_MODE", "unknown")
     with pytest.raises(ValueError, match="KAIRO_MODE must be either"):
         get_storage_mode()
+
+
+def test_embedding_models_use_separate_collections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert get_collection_name("local", "hash") == "my-rag-collection"
+    assert get_collection_name("local", "minilm") == "my-rag-collection-minilm"
+    monkeypatch.setenv("KAIRO_EMBEDDINGS", "unknown")
+    with pytest.raises(ValueError, match="KAIRO_EMBEDDINGS must be either"):
+        get_embedding_name("local")
+    assert get_embedding_name("cloud") == "gemini"
+
+
+def test_gemini_content_blocks_become_text() -> None:
+    assert _response_text("plain") == "plain"
+    assert _response_text([{"type": "text", "text": "A "}, "B"]) == "A B"
