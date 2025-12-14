@@ -16,6 +16,8 @@ class FakeRAGService:
             contexts=["Relevant passage."],
             latency_ms=12.5,
             retrieval_mode=retrieval_mode,
+            retrieval_ms=4.5,
+            sources=["handbook.txt"],
         )
 
 
@@ -37,7 +39,9 @@ def test_query_selects_variant_and_returns_measurements() -> None:
     assert response.json() == {
         "answer": "A grounded answer.",
         "contexts": ["Relevant passage."],
+        "sources": ["handbook.txt"],
         "latency_ms": 12.5,
+        "retrieval_ms": 4.5,
         "retrieval_mode": "similarity",
     }
     assert service.arguments == ("What happened?", "similarity", 5)

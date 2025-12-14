@@ -2,21 +2,21 @@ import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
-from typing import Callable, Literal
+from typing import Callable
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
 
-from rag import RAGResponse, RAGService, create_rag_service
+from rag import RAGResponse, RAGService, RetrievalMode, create_rag_service
 
 logger = logging.getLogger(__name__)
 
 
 class QueryRequest(BaseModel):
     question: str = Field(min_length=1)
-    retrieval_mode: Literal["similarity", "mmr"] = "mmr"
+    retrieval_mode: RetrievalMode = "mmr"
     k: int = Field(default=3, ge=1, le=20)
 
     @field_validator("question")
@@ -31,15 +31,19 @@ class QueryRequest(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     contexts: list[str]
+    sources: list[str]
     latency_ms: float
-    retrieval_mode: Literal["similarity", "mmr"]
+    retrieval_ms: float
+    retrieval_mode: RetrievalMode
 
     @classmethod
     def from_result(cls, result: RAGResponse) -> "QueryResponse":
         return cls(
             answer=result.answer,
             contexts=result.contexts,
+            sources=result.sources,
             latency_ms=result.latency_ms,
+            retrieval_ms=result.retrieval_ms,
             retrieval_mode=result.retrieval_mode,
         )
 

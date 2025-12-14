@@ -48,11 +48,10 @@ DEMO_PAGE = """<!doctype html>
     <h1>Kairo</h1>
     <div class="muted">Retrieval-augmented assistant · local mode</div>
     <div class="notice"><strong>Local-first mode.</strong>
-      This app performs real local Chroma vector search using deterministic
-      lexical embeddings, then returns an extractive answer from the retrieved
-      documents. It requires no Gemini API key or cloud account. For semantic
-      generation and Gemini embeddings, switch to cloud mode after configuring
-      credentials. Local embeddings are a simple baseline, not a semantic model.</div>
+      This app performs real local Chroma vector search and quotes its answers
+      from the retrieved documents, with no API key or cloud account. Set
+      KAIRO_EMBEDDINGS=minilm for semantic search and KAIRO_ANSWERER=gemini
+      for generated answers.</div>
     <form id="query-form">
       <label for="question">Ask a question</label>
       <textarea id="question" required>Who is Bernard?</textarea>
@@ -62,6 +61,7 @@ DEMO_PAGE = """<!doctype html>
           <select id="retrieval-mode">
             <option value="mmr">MMR</option>
             <option value="similarity">Similarity baseline</option>
+            <option value="hybrid">Hybrid (keyword + vector)</option>
           </select>
         </div>
         <div>
@@ -111,9 +111,11 @@ DEMO_PAGE = """<!doctype html>
         }
         document.querySelector("#answer").textContent = data.answer;
         document.querySelector("#context").textContent =
-          data.contexts.join("\\n\\n") || "No relevant documents found.";
+          data.contexts
+            .map((context, index) => `[${data.sources[index]}]\\n${context}`)
+            .join("\\n\\n") || "No relevant documents found.";
         document.querySelector("#metadata").textContent =
-          `${data.retrieval_mode.toUpperCase()} · local end-to-end: ${data.latency_ms.toFixed(2)} ms`;
+          `${data.retrieval_mode.toUpperCase()} · retrieval ${data.retrieval_ms.toFixed(1)} ms · end to end ${data.latency_ms.toFixed(1)} ms`;
         status.textContent = "Local query completed.";
       } catch (error) {
         status.textContent = `Request failed: ${error.message}`;
