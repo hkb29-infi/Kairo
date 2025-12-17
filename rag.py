@@ -15,21 +15,10 @@ from keyword_search import (
     KeywordIndex,
     reciprocal_rank_fusion,
 )
+from prompts import DEFAULT_PROMPT, PROMPTS, build_prompt
 
-# the RAG pipeline to make the retrieved answers better match the grounded truth we provide
 RetrievalMode = Literal["similarity", "mmr", "hybrid"]
 HYBRID_CANDIDATES = 50
-
-SYSTEM_PROMPT = """You are a helpful AI assistant. Answer using only the
-provided context. If the context does not contain the answer, say that you
-don't know. Do not invent facts.
-
-Context:
-{context}
-
-Question: {question}
-
-Answer:"""
 
 
 @dataclass(frozen=True)
@@ -40,6 +29,7 @@ class RAGResponse:
     retrieval_mode: RetrievalMode
     retrieval_ms: float = 0.0
     sources: list[str] = field(default_factory=list)  # one per context
+    prompt_version: str = DEFAULT_PROMPT
 
 
 class RAGService:
@@ -79,12 +69,15 @@ class RAGService:
         question: str,
         retrieval_mode: RetrievalMode = "mmr",
         k: int = 3,
+        prompt_version: str = DEFAULT_PROMPT,
     ) -> RAGResponse:
         question = question.strip()
         if not question:
             raise ValueError("Question must not be empty.")
         if retrieval_mode not in get_args(RetrievalMode):
             raise ValueError(f"Unsupported retrieval mode: {retrieval_mode}")
+        if prompt_version not in PROMPTS:
+            raise ValueError(f"Unknown prompt version: {prompt_version}")
         if k < 1:
             raise ValueError("k must be at least 1.")
 
@@ -96,9 +89,7 @@ class RAGService:
             answer = _extractive_answer(question, contexts)
         else:
             response = self._llm.invoke(
-                SYSTEM_PROMPT.format(
-                    context="\n\n".join(contexts), question=question
-                )
+                build_prompt(prompt_version, question, contexts)
             )
             answer = _response_text(response.content)
         return RAGResponse(
@@ -106,6 +97,7 @@ class RAGService:
             contexts=contexts,
             latency_ms=(perf_counter() - started_at) * 1000,
             retrieval_mode=retrieval_mode,
+            prompt_version=prompt_version,
             retrieval_ms=retrieval_ms,
             sources=[
                 str(document.metadata.get("source", "unknown"))

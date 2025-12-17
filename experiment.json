@@ -1,0 +1,7 @@
+{
+  "name": "mmr-vs-hybrid",
+  "variants": [
+    {"name": "control", "retrieval_mode": "mmr", "prompt_version": "v1", "weight": 1},
+    {"name": "treatment", "retrieval_mode": "hybrid", "prompt_version": "v1", "weight": 1}
+  ]
+}

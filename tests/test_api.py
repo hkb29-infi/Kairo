@@ -9,7 +9,9 @@ class FakeRAGService:
     def __init__(self) -> None:
         self.arguments: tuple[str, str, int] | None = None
 
-    def ask(self, question: str, retrieval_mode: str, k: int) -> RAGResponse:
+    def ask(
+        self, question: str, retrieval_mode: str, k: int, prompt_version: str
+    ) -> RAGResponse:
         self.arguments = (question, retrieval_mode, k)
         return RAGResponse(
             answer="A grounded answer.",
@@ -43,6 +45,9 @@ def test_query_selects_variant_and_returns_measurements() -> None:
         "latency_ms": 12.5,
         "retrieval_ms": 4.5,
         "retrieval_mode": "similarity",
+        "prompt_version": "v1",
+        "variant": None,
+        "request_id": None,
     }
     assert service.arguments == ("What happened?", "similarity", 5)
 
