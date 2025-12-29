@@ -112,6 +112,10 @@ def create_app(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
     @app.post(
         "/query",
         response_model=QueryResponse,

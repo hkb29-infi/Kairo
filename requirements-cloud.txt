@@ -1,3 +1,2 @@
--r requirements.txt
-langchain-google-genai>=4.0,<5
+-r requirements-gemini.txt
 ragas>=0.3.9,<0.4

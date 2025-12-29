@@ -86,3 +86,8 @@ def test_api_startup_requires_an_api_key(
     with pytest.raises(RuntimeError, match="KAIRO_API_KEY must be configured"):
         with TestClient(app):
             pass
+
+
+def test_health_needs_no_key() -> None:
+    with TestClient(create_app(FakeRAGService, api_key="test-secret")) as client:
+        assert client.get("/health").json() == {"status": "ok"}
