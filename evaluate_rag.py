@@ -25,10 +25,16 @@ def main() -> None:
         default=50,
         help="Minimum dataset size (default: 50).",
     )
+    parser.add_argument(
+        "--max-samples",
+        type=int,
+        help="Use only the first N examples, to limit API costs.",
+    )
     args = parser.parse_args()
 
     load_dotenv()
     cases = load_golden_dataset(args.dataset, minimum_samples=args.min_samples)
+    cases = cases[: args.max_samples]
     api_key = os.environ["GOOGLE_API_KEY"]
     from langchain_google_genai import (
         ChatGoogleGenerativeAI,
