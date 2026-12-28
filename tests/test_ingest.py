@@ -62,3 +62,42 @@ def test_ingestion_splits_long_documents_with_overlap(
     assert len({doc.metadata["chunk_index"] for doc in chunks}) == len(chunks)
     text_chunks = ingest._chunk_text("abcdefghij klmnop", chunk_size=10, chunk_overlap=3)
     assert text_chunks[0][-3:] == text_chunks[1][:3]
+
+
+def test_chunks_prefer_paragraph_then_sentence_then_word_boundaries() -> None:
+    paragraph = ingest._chunk_text(
+        "First part. More text here.\n\nSecond part goes on and on",
+        chunk_size=45,
+        chunk_overlap=0,
+    )
+    assert paragraph[0] == "First part. More text here."
+
+    sentence = ingest._chunk_text(
+        "This sentence ends here. This one is cut off",
+        chunk_size=35,
+        chunk_overlap=0,
+    )
+    assert sentence[0] == "This sentence ends here."
+
+    word = ingest._chunk_text(
+        "alpha beta gamma delta epsilon", chunk_size=20, chunk_overlap=0
+    )
+    assert word == ["alpha beta gamma", "delta epsilon"]
+
+
+def test_default_chunks_respect_size_overlap_and_word_starts() -> None:
+    text = " ".join(f"Sentence number {index} is here." for index in range(200))
+    chunks = ingest._chunk_text(text)
+
+    assert len(chunks) > 1
+    assert all(len(chunk) <= 1000 for chunk in chunks)
+    assert all(chunk.endswith(".") for chunk in chunks)
+    words = set(text.split())
+    for previous, current in zip(chunks, chunks[1:]):
+        assert current.split()[0] in words
+        shared = max(
+            size
+            for size in range(min(len(previous), len(current)) + 1)
+            if previous.endswith(current[:size])
+        )
+        assert 100 <= shared <= 150

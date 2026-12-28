@@ -6,8 +6,9 @@
 # into a Chroma collection for retrieval-augmented generation (RAG).
 # ============================================================
 
-import os
 import hashlib
+import os
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -25,6 +26,12 @@ collection_name = "my-rag-collection"
 StorageMode = Literal["local", "cloud"]
 DEFAULT_CHUNK_SIZE = 1000
 DEFAULT_CHUNK_OVERLAP = 150
+# Preferred chunk boundaries, strongest first.
+BOUNDARY_PATTERNS = (
+    re.compile(r"\n\s*\n"),
+    re.compile(r"[.!?][\"')\]]*\s+"),
+    re.compile(r"\s+"),
+)
 
 
 def get_storage_mode(mode: StorageMode | None = None) -> StorageMode:
@@ -78,6 +85,24 @@ def _document_id(document: Document, chunk_index: int) -> str:
     return hashlib.sha256(identity).hexdigest()
 
 
+def _split_point(text: str, start: int, limit: int) -> int:
+    """Best place to end a chunk: paragraph, then sentence, then word."""
+    window_start = start + (limit - start) // 2
+    for pattern in BOUNDARY_PATTERNS:
+        matches = list(pattern.finditer(text, window_start, limit))
+        if matches:
+            return matches[-1].end()
+    return limit
+
+
+def _overlap_start(text: str, start: int, end: int) -> int:
+    """Move an overlap that begins mid-word forward to the next word."""
+    if start == 0 or text[start - 1].isspace():
+        return start
+    next_space = re.compile(r"\s+").search(text, start, end)
+    return next_space.end() if next_space else start
+
+
 def _chunk_text(
     text: str,
     *,
@@ -94,19 +119,13 @@ def _chunk_text(
     while start < len(text):
         end = min(start + chunk_size, len(text))
         if end < len(text):
-            boundary = max(
-                text.rfind("\n\n", start + chunk_size // 2, end),
-                text.rfind(". ", start + chunk_size // 2, end),
-                text.rfind(" ", start + chunk_size // 2, end),
-            )
-            if boundary > start:
-                end = boundary + (2 if text[boundary:boundary + 2] == ". " else 0)
+            end = _split_point(text, start, end)
         chunk = text[start:end].strip()
         if chunk:
             chunks.append(chunk)
         if end >= len(text):
             break
-        start = max(start + 1, end - chunk_overlap)
+        start = max(start + 1, _overlap_start(text, end - chunk_overlap, end))
     return chunks
 
 
